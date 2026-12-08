@@ -4,19 +4,23 @@ on:
   workflow_dispatch:
     inputs:
       city:
-        description: "City name, lowercase with dashes (e.g. austin-tx)"
+        description: "City name, lowercase with dashes (e.g. chicago-il)"
         required: true
       bbox:
-        description: "minLat,minLon,maxLat,maxLon (e.g. 30.10,-97.95,30.52,-97.55)"
+        description: "minLat,minLon,maxLat,maxLon"
         required: true
       cell:
         description: "Grid cell size in km"
         required: true
-        default: "2.0"
+        default: "1.5"
+      parts:
+        description: "Which parts to run (comma separated)"
+        required: true
+        default: "sw,se,nw,ne"
 
 jobs:
   split:
-    name: Split area into 4 parts
+    name: Split area into parts
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.make.outputs.matrix }}
@@ -24,15 +28,17 @@ jobs:
       - id: make
         env:
           BBOX: ${{ inputs.bbox }}
+          PARTS: ${{ inputs.parts }}
         run: |
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
           import os, json
           a, b, c, d = [float(x) for x in os.environ["BBOX"].split(",")]
+          keep = os.environ["PARTS"].replace(" ", "").split(",")
           mlat, mlon = (a + c) / 2, (b + d) / 2
           parts = [("sw", a, b, mlat, mlon), ("se", a, mlon, mlat, d),
                    ("nw", mlat, b, c, mlon), ("ne", mlat, mlon, c, d)]
           m = {"include": [{"name": n, "bbox": f"{w:.4f},{x:.4f},{y:.4f},{z:.4f}"}
-                           for n, w, x, y, z in parts]}
+                           for n, w, x, y, z in parts if n in keep]}
           print("matrix=" + json.dumps(m))
           EOF
 
@@ -40,7 +46,7 @@ jobs:
     name: Scrape ${{ matrix.name }}
     needs: split
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.split.outputs.matrix) }}
@@ -56,6 +62,7 @@ jobs:
         run: |
           mkdir -p out && chmod 777 out
           docker run --rm \
+            --memory=5g --memory-swap=5g \
             -v gmaps-playwright-cache:/opt \
             -v "$PWD/config/queries.txt:/queries.txt:ro" \
             -v "$PWD/out:/out" \
@@ -64,7 +71,7 @@ jobs:
             -results /out/${{ matrix.name }}.csv \
             -grid-bbox "${{ matrix.bbox }}" \
             -grid-cell "$CELL" -zoom 15 -depth 1 \
-            -c 4 -exit-on-inactivity 5m
+            -c 2 -exit-on-inactivity 5m
 
       - name: Upload results
         if: always()
