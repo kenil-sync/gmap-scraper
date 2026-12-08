@@ -1,0 +1,39 @@
+name: Find emails
+
+on:
+  workflow_dispatch:
+    inputs:
+      input_file:
+        description: "CSV path in the repo (e.g. chicago-slim.csv)"
+        required: true
+      output_name:
+        description: "Output file name (e.g. chicago-with-emails.csv)"
+        required: true
+        default: "with-emails.csv"
+
+jobs:
+  emails:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install requests
+        run: pip install requests
+
+      - name: Find emails
+        env:
+          IN: ${{ inputs.input_file }}
+          OUT: ${{ inputs.output_name }}
+        run: python scripts/find_emails.py "$IN" "$OUT"
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emails-result
+          path: ${{ inputs.output_name }}
