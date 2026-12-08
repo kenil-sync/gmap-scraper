@@ -1,2 +1,6 @@
 dentist
 dental clinic
+cosmetic dentist
+orthodontist
+pediatric dentist
+emergency dentist
