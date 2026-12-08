@@ -1,0 +1,74 @@
+name: Scrape city
+
+on:
+  workflow_dispatch:
+    inputs:
+      city:
+        description: "City name, lowercase with dashes (e.g. austin-tx)"
+        required: true
+      bbox:
+        description: "minLat,minLon,maxLat,maxLon (e.g. 30.10,-97.95,30.52,-97.55)"
+        required: true
+      cell:
+        description: "Grid cell size in km"
+        required: true
+        default: "2.0"
+
+jobs:
+  split:
+    name: Split area into 4 parts
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.make.outputs.matrix }}
+    steps:
+      - id: make
+        env:
+          BBOX: ${{ inputs.bbox }}
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import os, json
+          a, b, c, d = [float(x) for x in os.environ["BBOX"].split(",")]
+          mlat, mlon = (a + c) / 2, (b + d) / 2
+          parts = [("sw", a, b, mlat, mlon), ("se", a, mlon, mlat, d),
+                   ("nw", mlat, b, c, mlon), ("ne", mlat, mlon, c, d)]
+          m = {"include": [{"name": n, "bbox": f"{w:.4f},{x:.4f},{y:.4f},{z:.4f}"}
+                           for n, w, x, y, z in parts]}
+          print("matrix=" + json.dumps(m))
+          EOF
+
+  scrape:
+    name: Scrape ${{ matrix.name }}
+    needs: split
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.split.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check queries file exists
+        run: test -f config/queries.txt
+
+      - name: Run scraper
+        env:
+          CELL: ${{ inputs.cell }}
+        run: |
+          mkdir -p out && chmod 777 out
+          docker run --rm \
+            -v gmaps-playwright-cache:/opt \
+            -v "$PWD/config/queries.txt:/queries.txt:ro" \
+            -v "$PWD/out:/out" \
+            gosom/google-maps-scraper \
+            -input /queries.txt \
+            -results /out/${{ matrix.name }}.csv \
+            -grid-bbox "${{ matrix.bbox }}" \
+            -grid-cell "$CELL" -zoom 15 -depth 1 \
+            -c 4 -exit-on-inactivity 5m
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.city }}-${{ matrix.name }}
+          path: out/*.csv
