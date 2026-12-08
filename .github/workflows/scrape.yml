@@ -1,8 +1,10 @@
-name: scrape-la-dentists
+name: Scrape LA dentists
+
 on: workflow_dispatch
 
 jobs:
   scrape:
+    name: Scrape ${{ matrix.part.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     strategy:
@@ -15,13 +17,16 @@ jobs:
           - { name: ne, bbox: "34.02,-118.41,34.34,-118.15" }
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check queries file exists
+        run: test -f config/queries.txt
+
       - name: Run scraper
         run: |
           mkdir -p out && chmod 777 out
-          printf 'dentist\ndental clinic\n' > queries.txt
           docker run --rm \
             -v gmaps-playwright-cache:/opt \
-            -v "$PWD/queries.txt:/queries.txt:ro" \
+            -v "$PWD/config/queries.txt:/queries.txt:ro" \
             -v "$PWD/out:/out" \
             gosom/google-maps-scraper \
             -input /queries.txt \
@@ -29,8 +34,10 @@ jobs:
             -grid-bbox "${{ matrix.part.bbox }}" \
             -grid-cell 2.0 -zoom 15 -depth 1 \
             -c 4 -exit-on-inactivity 5m
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload results
         if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: results-${{ matrix.part.name }}
           path: out/*.csv
