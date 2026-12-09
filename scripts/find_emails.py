@@ -32,7 +32,7 @@ with open(IN, newline="", encoding="utf-8-sig") as f:
     rows = list(csv.DictReader(f))
 
 sites = sorted({r.get("website", "").strip() for r in rows if r.get("website", "").strip()})
-with ThreadPoolExecutor(max_workers=15) as ex:
+with ThreadPoolExecutor(max_workers=25) as ex:
     result = dict(zip(sites, ex.map(emails_for, sites)))
 
 for r in rows:
