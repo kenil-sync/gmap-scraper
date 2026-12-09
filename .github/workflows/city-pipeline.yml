@@ -1,0 +1,117 @@
+name: City pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      city:
+        description: "City name, lowercase with dashes (e.g. dallas-tx)"
+        required: true
+      bbox:
+        description: "minLat,minLon,maxLat,maxLon"
+        required: true
+      cell:
+        description: "Grid cell size in km (1.5 dense city, 2.0 smaller)"
+        required: true
+        default: "1.5"
+      parts:
+        description: "Which parts to run (comma separated)"
+        required: true
+        default: "sw,se,nw,ne"
+
+jobs:
+  split:
+    name: Split area into parts
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.make.outputs.matrix }}
+    steps:
+      - id: make
+        env:
+          BBOX: ${{ inputs.bbox }}
+          PARTS: ${{ inputs.parts }}
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import os, json
+          a, b, c, d = [float(x) for x in os.environ["BBOX"].split(",")]
+          keep = os.environ["PARTS"].replace(" ", "").split(",")
+          mlat, mlon = (a + c) / 2, (b + d) / 2
+          parts = [("sw", a, b, mlat, mlon), ("se", a, mlon, mlat, d),
+                   ("nw", mlat, b, c, mlon), ("ne", mlat, mlon, c, d)]
+          m = {"include": [{"name": n, "bbox": f"{w:.4f},{x:.4f},{y:.4f},{z:.4f}"}
+                           for n, w, x, y, z in parts if n in keep]}
+          print("matrix=" + json.dumps(m))
+          EOF
+
+  scrape:
+    name: Scrape ${{ matrix.name }}
+    needs: split
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.split.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check queries file exists
+        run: test -f config/queries.txt
+
+      - name: Run scraper
+        env:
+          CELL: ${{ inputs.cell }}
+        run: |
+          mkdir -p out && chmod 777 out
+          docker run --rm \
+            --memory=5g --memory-swap=5g \
+            -v gmaps-playwright-cache:/opt \
+            -v "$PWD/config/queries.txt:/queries.txt:ro" \
+            -v "$PWD/out:/out" \
+            gosom/google-maps-scraper \
+            -input /queries.txt \
+            -results /out/${{ matrix.name }}.csv \
+            -grid-bbox "${{ matrix.bbox }}" \
+            -grid-cell "$CELL" -zoom 15 -depth 1 \
+            -c 2 -exit-on-inactivity 5m
+
+      - name: Save this part
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.name }}
+          path: out/*.csv
+          retention-days: 1
+
+  process:
+    name: Merge, find emails, clean
+    needs: scrape
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install packages
+        run: pip install requests dnspython
+
+      - name: Download all parts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          merge-multiple: true
+          path: parts
+
+      - name: Run pipeline
+        env:
+          CITY: ${{ inputs.city }}
+        run: python scripts/pipeline.py --city "$CITY" --parts-dir parts --out-dir final
+
+      - name: Save final files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.city }}-final
+          path: final/*.csv
+          retention-days: 3
