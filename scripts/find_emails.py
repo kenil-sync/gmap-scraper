@@ -4,7 +4,7 @@ from urllib.parse import urljoin
 
 IN, OUT = sys.argv[1], sys.argv[2]
 EMAIL = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
-BAD = ("png", "jpg", "jpeg", "gif", "svg", "webp", "wixpress", "sentry", "example.", "domain.com", "yourname")
+BAD = ("png", "jpg", "jpeg", "gif", "svg", "webp", "wixpress", "sentry", "example.", "domain.com", "yourname", "@email.com", "@address.com", "@mysite.com", "@officite.com")
 PATHS = ["", "/contact", "/contact-us", "/about", "/about-us"]
 H = {"User-Agent": "Mozilla/5.0"}
 
