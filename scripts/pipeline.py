@@ -1,10 +1,12 @@
 """Merge the scraped parts, find emails, clean the list, write the final CSV files."""
 import argparse, csv, glob, os, re, sys, time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import find_emails as fe
+import add_names
 
 csv.field_size_limit(2**31 - 1)
 
@@ -13,7 +15,8 @@ JUNK = re.compile(r"email\.com|address\.com|mysite\.com|officite\.com|yourdomain
 DENTAL = re.compile(r"dent|orthodon|endodon|periodon|oral surg|prosthodon", re.I)
 NOT_DENTAL = re.compile(r"laborator|supply|supplier|school", re.I)
 
-FINAL_COLS = ["city", "title", "category", "address", "phone", "website", "email",
+FINAL_COLS = ["city", "title", "doctor_name", "doctor_last", "salutation", "name_source", "name_confidence",
+              "name_note", "other_doctors", "category", "address", "phone", "website", "email",
               "email_matches_site", "review_rating", "review_count", "user_reviews", "link"]
 ALL_COLS = ["title", "category", "address", "phone", "website", "review_rating",
             "review_count", "found_emails", "link"]
@@ -189,6 +192,18 @@ def main():
     write_csv(os.path.join(a.out_dir, f"{a.city}-all-clinics.csv"), rows, ALL_COLS)
 
     final = clean(rows, a.city)
+    if os.environ.get("SKIP_NAMES") != "1":
+        try:
+            print("Finding doctor names...", flush=True)
+            final = add_names.enrich(final)
+            named = [r for r in final if r.get("doctor_name")]
+            log("Leads with a doctor name", f"{len(named)} of {len(final)}")
+            for src, n in sorted(Counter(r["name_source"] for r in named).items()):
+                log(f"  name from {src}", n)
+            for conf, n in sorted(Counter(r["name_confidence"] for r in named).items()):
+                log(f"  name confidence {conf}", n)
+        except Exception as e:  # never lose the lead list because of the name step
+            print(f"Name step failed, saving the list without names: {e}", flush=True)
     write_csv(os.path.join(a.out_dir, f"{a.city}-outreach-final.csv"), final, FINAL_COLS)
     log("FINAL LEADS", len(final))
 
